@@ -1,0 +1,53 @@
+name: Publish Drive build asset (parts)
+
+# Variant of publish-drive-build.yml for assets too large for a single
+# temporary-storage upload: downloads ordered parts, reassembles them,
+# verifies the whole-file SHA-256, then uploads to an existing release.
+# The release itself is created via the PAT helper.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to upload to
+        required: true
+      asset_name:
+        description: Asset file name
+        required: true
+      sha256:
+        description: Expected SHA-256 of the reassembled asset
+        required: true
+      part_urls:
+        description: Comma-separated temporary download URLs of the parts, in order
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download parts and reassemble
+        run: |
+          IFS=',' read -ra URLS <<< "${{ inputs.part_urls }}"
+          i=0
+          for u in "${URLS[@]}"; do
+            printf -v n "%02d" "$i"
+            curl -fL --retry 3 -o "part-$n" "$u"
+            i=$((i+1))
+          done
+          cat part-* > "${{ inputs.asset_name }}"
+          ls -lh "${{ inputs.asset_name }}"
+
+      - name: Verify SHA-256
+        run: |
+          echo "${{ inputs.sha256 }}  ${{ inputs.asset_name }}" | sha256sum -c -
+          echo "${{ inputs.sha256 }}  ${{ inputs.asset_name }}" > "${{ inputs.asset_name }}.sha256"
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.tag }}" "${{ inputs.asset_name }}" "${{ inputs.asset_name }}.sha256" --clobber --repo "${{ github.repository }}"
+          gh release view "${{ inputs.tag }}" --repo "${{ github.repository }}" --json assets --jq '.assets[] | "\(.name) \(.size)"'
