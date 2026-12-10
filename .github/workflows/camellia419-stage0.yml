@@ -133,8 +133,8 @@ jobs:
           grep -q 'irq_nfc' /tmp/mt6833.dts || { echo "GATE FAIL: irq_nfc label missing"; exit 1; }
           grep -q 'ramoops@60000000' /tmp/mt6833.dts || { echo "GATE FAIL: ramoops node missing"; exit 1; }
           grep -A3 'ramoops@60000000' /tmp/mt6833.dts | grep -q '0x60000000' || { echo "GATE FAIL: ramoops reg wrong"; exit 1; }
-          for lbl in 'dsi0:' 'mtkfb:' 'dispsys_config:' 'spi4:' 'i2c6:'; do
-            grep -q "$lbl" /tmp/mt6833.dts || { echo "GATE FAIL: DTB label $lbl missing"; exit 1; }
+          for lbl in dsi0 mtkfb dispsys_config spi4 i2c6; do
+            grep -q "^[[:space:]]*$lbl = " /tmp/mt6833.dts || { echo "GATE FAIL: DTB label $lbl missing"; exit 1; }
             echo "OK DTB label $lbl"
           done
           echo "ALL DTB GATES PASSED"
