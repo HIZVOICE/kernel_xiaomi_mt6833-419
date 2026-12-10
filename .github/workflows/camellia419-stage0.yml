@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout camellia-4.19 branch
         uses: actions/checkout@v4
+        with:
+          ref: camellia-4.19
 
       - name: Install build deps
         run: |
