@@ -136,7 +136,7 @@ jobs:
         run: |
           curl -fL -o /tmp/busybox-static.deb http://ports.ubuntu.com/ubuntu-ports/pool/main/b/busybox/busybox-static_1.36.1-6ubuntu3_arm64.deb
           mkdir -p /tmp/bbx && dpkg-deb -x /tmp/busybox-static.deb /tmp/bbx
-          cp /tmp/bbx/bin/busybox /tmp/busybox && chmod +x /tmp/busybox
+          cp /tmp/bbx/usr/bin/busybox /tmp/busybox && chmod +x /tmp/busybox
           file /tmp/busybox
           file /tmp/busybox | grep -q 'ARM aarch64' || { echo "GATE FAIL: busybox not aarch64"; exit 1; }
           file /tmp/busybox | grep -q 'statically linked' || { echo "GATE FAIL: busybox not static"; exit 1; }
