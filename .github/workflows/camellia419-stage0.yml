@@ -132,10 +132,15 @@ jobs:
           grep -A3 'ramoops@60000000' /tmp/mt6833.dts | grep -q '0x60000000' || { echo "GATE FAIL: ramoops reg wrong"; exit 1; }
           echo "ALL DTB GATES PASSED"
 
-      - name: Fetch static busybox (aarch64)
+      - name: Build static busybox (aarch64)
         run: |
-          curl -fL -o /tmp/busybox https://busybox.net/downloads/binaries/1.35.0-aarch64-linux-musl/busybox
-          chmod +x /tmp/busybox
+          curl -fL -o /tmp/busybox.tar.bz2 https://busybox.net/downloads/busybox-1.36.1.tar.bz2
+          mkdir -p /tmp/bb && tar -C /tmp/bb --strip-components=1 -xjf /tmp/busybox.tar.bz2
+          cd /tmp/bb
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig >/dev/null
+          sed -i 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' .config
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" >/tmp/bb-build.log 2>&1 || { tail -n 40 /tmp/bb-build.log; exit 1; }
+          cp busybox /tmp/busybox
           file /tmp/busybox
           file /tmp/busybox | grep -q 'ARM aarch64' || { echo "GATE FAIL: busybox not aarch64"; exit 1; }
           file /tmp/busybox | grep -q 'statically linked' || { echo "GATE FAIL: busybox not static"; exit 1; }
