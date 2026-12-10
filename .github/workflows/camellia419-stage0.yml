@@ -105,10 +105,18 @@ jobs:
 
       - name: Build kernel + dtbs
         run: |
+          set +e
           make -C "$KSRC" O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             HOSTCC=gcc HOSTCXX=g++ \
             KBUILD_BUILD_USER=hizvoice KBUILD_BUILD_HOST=camellia419 KBUILD_BUILD_VERSION=1 \
-            -j"$(nproc)" Image.gz dtbs 2>&1 | tee /tmp/build.log | tail -n 30
+            -j"$(nproc)" Image.gz dtbs > /tmp/build.log 2>&1
+          rc=$?
+          tail -n 30 /tmp/build.log
+          if [ $rc -ne 0 ]; then
+            echo "--- first errors ---"
+            grep -n "error:\|undefined reference\|Error [0-9]" /tmp/build.log | head -40
+            exit $rc
+          fi
           ls -l "$KSRC/out/arch/arm64/boot/Image.gz" "$KSRC/out/arch/arm64/boot/dts/mediatek/mt6833.dtb"
 
       - name: VERIFY gates (banner, DTB symbols, ramoops, irq_nfc)
