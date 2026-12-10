@@ -1,4 +1,4 @@
-name: Camellia 4.19 Stage 0 DEBUG build (thunder base, boot-to-shell)
+name: Camellia 4.19 Stage 1 DEBUG build (K19 display + touch)
 
 on:
   workflow_dispatch:
@@ -98,7 +98,10 @@ jobs:
           make -C "$KSRC" O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=gcc olddefconfig
           echo "--- config gates ---"
           for s in CONFIG_PSTORE_RAM CONFIG_RD_GZIP CONFIG_DRM_PANEL_NT36672C_TIANMA_VDO \
-                   CONFIG_TOUCHSCREEN_NT36672C CONFIG_USB_CONFIGFS_RNDIS CONFIG_ARCH_MEDIATEK; do
+                   CONFIG_TOUCHSCREEN_NT36672C CONFIG_USB_CONFIGFS_RNDIS CONFIG_ARCH_MEDIATEK \
+                   CONFIG_DRM_MEDIATEK CONFIG_DRM_MIPI_DSI CONFIG_BACKLIGHT_CLASS_DEVICE \
+                   CONFIG_DRM_FBDEV_EMULATION CONFIG_VT_CONSOLE CONFIG_INPUT_EVDEV \
+                   CONFIG_MTK_GPU_SUPPORT; do
             grep -q "^$s=y" "$KSRC/out/.config" || { echo "GATE FAIL: $s not =y"; exit 1; }
             echo "OK $s=y"
           done
@@ -119,7 +122,7 @@ jobs:
           fi
           ls -l "$KSRC/out/arch/arm64/boot/Image.gz" "$KSRC/out/arch/arm64/boot/dts/mediatek/mt6833.dtb"
 
-      - name: VERIFY gates (banner, DTB symbols, ramoops, irq_nfc)
+      - name: VERIFY gates (banner, K19 panel/touch strings, DTB labels)
         run: |
           banner=$(strings "$KSRC/out/vmlinux" | grep -m1 '^Linux version')
           echo "$banner"
@@ -130,7 +133,25 @@ jobs:
           grep -q 'irq_nfc' /tmp/mt6833.dts || { echo "GATE FAIL: irq_nfc label missing"; exit 1; }
           grep -q 'ramoops@60000000' /tmp/mt6833.dts || { echo "GATE FAIL: ramoops node missing"; exit 1; }
           grep -A3 'ramoops@60000000' /tmp/mt6833.dts | grep -q '0x60000000' || { echo "GATE FAIL: ramoops reg wrong"; exit 1; }
+          for lbl in 'dsi0:' 'mtkfb:' 'dispsys_config:' 'spi4:' 'i2c6:'; do
+            grep -q "$lbl" /tmp/mt6833.dts || { echo "GATE FAIL: DTB label $lbl missing"; exit 1; }
+            echo "OK DTB label $lbl"
+          done
           echo "ALL DTB GATES PASSED"
+          echo "--- Stage 1 K19 gates ---"
+          strings "$KSRC/out/vmlinux" | grep -q 'dsi_panel_K19_36_02_0a_vdo probe' || { echo "GATE FAIL: K19 panel probe string missing"; exit 1; }
+          echo "OK K19 panel probe string"
+          strings "$KSRC/out/vmlinux" | grep -q 'match TP_01' || { echo "GATE FAIL: touch TP_01 string missing"; exit 1; }
+          echo "OK touch TP_01 string"
+          strings "$KSRC/out/vmlinux" | grep -q 'nt36672c_tm_01_ts_fw.bin' || { echo "GATE FAIL: touch fw name missing"; exit 1; }
+          echo "OK touch fw name"
+          nm "$KSRC/out/vmlinux" | grep -q ' tianma_probe' || { echo "GATE FAIL: tianma_probe not linked"; exit 1; }
+          echo "OK tianma_probe linked"
+          nm "$KSRC/out/vmlinux" | grep -q ' nvt_ts_tp_resume' || { echo "GATE FAIL: nvt_ts_tp_resume not linked"; exit 1; }
+          echo "OK nvt_ts_tp_resume linked"
+          test -f "$KSRC/out/drivers/gpu/drm/panel/panel-nt36672c-tianma-fhdp-dsi-vdo-90hz-l19.o" || { echo "GATE FAIL: panel object missing"; exit 1; }
+          echo "OK panel object present"
+          echo "ALL STAGE 1 GATES PASSED"
 
       - name: Fetch static busybox (aarch64, Ubuntu ports)
         run: |
@@ -150,6 +171,12 @@ jobs:
           install -Dm755 /tmp/busybox "$stage/bin/busybox"
           install -Dm755 camellia419/initramfs/usb-gadget "$stage/usr/lib/camellia/usb-gadget"
           install -Dm644 camellia419/initramfs/udhcpd-usb.conf "$stage/etc/udhcpd-usb.conf"
+          install -Dm644 camellia419/firmware/nt36672c_tm_01_ts_fw.bin "$stage/lib/firmware/nt36672c_tm_01_ts_fw.bin"
+          install -Dm644 camellia419/firmware/nt36672c_tm_01_ts_mp.bin "$stage/lib/firmware/nt36672c_tm_01_ts_mp.bin"
+          echo "--- initramfs firmware gates ---"
+          echo "b7756699088aa5a5e31b9df1f93d0a0147f3f003aa9e87f691875922503ce481  $stage/lib/firmware/nt36672c_tm_01_ts_fw.bin" | sha256sum -c - || { echo "GATE FAIL: ts_fw.bin hash mismatch"; exit 1; }
+          echo "baf3b910e052d6d754d50dd8c85d96387093b83fcb716d3c9d2ed80dd8e3f5c9  $stage/lib/firmware/nt36672c_tm_01_ts_mp.bin" | sha256sum -c - || { echo "GATE FAIL: ts_mp.bin hash mismatch"; exit 1; }
+          sha256sum "$stage/lib/firmware/nt36672c_tm_01_ts_fw.bin" "$stage/lib/firmware/nt36672c_tm_01_ts_mp.bin"
           python3 camellia419/tools/mkbootimg.py \
             --kernel "$KSRC/out/arch/arm64/boot/Image.gz" \
             --dtb "$KSRC/out/arch/arm64/boot/dts/mediatek/mt6833.dtb" \
@@ -170,6 +197,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: stage0-build-log
+          name: stage1-build-log
           path: /tmp/build.log
           if-no-files-found: ignore
