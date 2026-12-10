@@ -1,0 +1,10 @@
+--- a/drivers/memory/mtk-smi.c	2026-12-10 14:22:49.712047715 +0000
++++ b/drivers/memory/mtk-smi.c	2026-12-10 14:22:49.736301555 +0000
+@@ -13,6 +13,7 @@
+ #include <linux/of_platform.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
++#include <linux/slab.h>
+ #include <soc/mediatek/smi.h>
+ #include <dt-bindings/memory/mt2701-larb-port.h>
+ /* mt8173 */
