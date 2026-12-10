@@ -1,0 +1,164 @@
+name: Camellia 4.19 Stage 0 DEBUG build (thunder base, boot-to-shell)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Pre-created debug release tag to upload boot.img to"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  stage0:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout camellia-4.19 branch
+        uses: actions/checkout@v4
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu bc bison flex \
+            libssl-dev libncurses-dev cpio xz-utils device-tree-compiler file
+          aarch64-linux-gnu-gcc --version | head -n1
+
+      - name: Fetch MiCode 4.19 source (pinned, sha512-verified)
+        run: |
+          curl -fL -o /tmp/kernel.tar.gz \
+            https://github.com/MiCode/Xiaomi_Kernel_OpenSource/archive/a40ceab8943703f33e935cb0b86d0f69aa2044dd.tar.gz
+          echo "d0aa0cd26632a4ce272eea248c3db0003ba61c525814bc1d7aa83f14860f55a7b7e6cb15153154be6319936bcb4171aaed3de913e09d577623a1c5c55893a1df  /tmp/kernel.tar.gz" | sha512sum -c -
+          mkdir -p /tmp/ksrc
+          tar -xzf /tmp/kernel.tar.gz -C /tmp/ksrc --strip-components=1
+          echo "KSRC=/tmp/ksrc" >> "$GITHUB_ENV"
+
+      - name: Fetch Thunder OS (pinned) for patch series + connectivity graft
+        run: |
+          git clone -q https://github.com/vitoramaral10/thunder-os /tmp/thunder
+          git -C /tmp/thunder checkout -q 7faa96d1e83602bb23c6f1ea28dbd65ac19590d2
+          echo "thunder pin OK"
+
+      - name: Connectivity graft (Thunder OS device_kernel_prepare)
+        run: |
+          conn=$KSRC/drivers/misc/mediatek/connectivity
+          drop=$(mktemp -d)
+          tar -xzf /tmp/thunder/devices/xiaomi-thunder/connectivity/mtk-connectivity-gen4m-mt6833-2.tar.gz -C "$drop"
+          for d in wmt_drv wmt_chrdev_wifi wlan_drv_gen4m connfem bt_drv; do
+            rm -rf "$conn/$d"
+            cp -a "$drop/mtk-connectivity-gen4m-mt6833-2/$d" "$conn/$d"
+          done
+          cp -f "$drop/mtk-connectivity-gen4m-mt6833-2"/wmt_drv/connectivity_build_in_adapter.{c,h} "$conn/common/"
+          cp -f "$drop/mtk-connectivity-gen4m-mt6833-2"/wmt_drv/wmt_build_in_adapter.{c,h} "$conn/common/"
+          tar -xzf /tmp/thunder/devices/xiaomi-thunder/connectivity/mtk-gps-stp-mt6833.tar.gz -C "$drop"
+          rm -rf "$conn/gps"
+          cp -a "$drop/mtk-gps-stp-mt6833/gps" "$conn/gps"
+          cp -f /tmp/thunder/devices/xiaomi-thunder/connectivity/Makefile-mt6833 "$conn/Makefile"
+          patch -p1 -d "$conn" < /tmp/thunder/devices/xiaomi-thunder/connectivity/gen4m-mt6833-kernel419.diff
+          echo "connectivity graft OK"
+
+      - name: Apply thunder patch series (panfrost pair deferred to Stage 3)
+        run: |
+          cd "$KSRC"
+          grep -v '^#' /tmp/thunder/devices/xiaomi-thunder/patches/series | while read -r p; do
+            [ -n "$p" ] || continue
+            case "$p" in
+              add-drm-panfrost-mt6833.patch|backport-drm-prime-ioctls-no-auth.patch)
+                echo "skip (Stage 3): $p"; continue ;;
+            esac
+            echo "patch: $p"
+            case "$p" in
+              *.xz) xz -dc "/tmp/thunder/devices/xiaomi-thunder/patches/$p" | patch -p1 -s ;;
+              *) patch -p1 < "/tmp/thunder/devices/xiaomi-thunder/patches/$p" ;;
+            esac
+          done
+          echo "thunder series applied"
+
+      - name: Apply camellia patches
+        run: |
+          cd "$KSRC"
+          for p in "$GITHUB_WORKSPACE"/camellia419/patches/*.patch; do
+            echo "patch: $(basename "$p")"
+            patch -p1 < "$p"
+          done
+          echo "camellia patches applied"
+
+      - name: Strip -Werror (vendor code, thunder recipe)
+        run: |
+          find "$KSRC" -type f \( -name Makefile -o -name Makefile.common -o -name Kbuild \) \
+            -exec sed -i 's/-Werror-/-W/g; s/-Werror=/-W/g; s/-Werror//g' {} +
+          echo "Werror stripped"
+
+      - name: Configure
+        run: |
+          mkdir -p "$KSRC/out"
+          cp camellia419/kernel-config "$KSRC/out/.config"
+          make -C "$KSRC" O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=gcc olddefconfig
+          echo "--- config gates ---"
+          for s in CONFIG_PSTORE_RAM CONFIG_RD_GZIP CONFIG_DRM_PANEL_NT36672C_TIANMA_VDO \
+                   CONFIG_TOUCHSCREEN_NT36672C CONFIG_USB_CONFIGFS_RNDIS CONFIG_ARCH_MEDIATEK; do
+            grep -q "^$s=y" "$KSRC/out/.config" || { echo "GATE FAIL: $s not =y"; exit 1; }
+            echo "OK $s=y"
+          done
+
+      - name: Build kernel + dtbs
+        run: |
+          make -C "$KSRC" O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            HOSTCC=gcc HOSTCXX=g++ \
+            KBUILD_BUILD_USER=hizvoice KBUILD_BUILD_HOST=camellia419 KBUILD_BUILD_VERSION=1 \
+            -j"$(nproc)" Image.gz dtbs 2>&1 | tee /tmp/build.log | tail -n 30
+          ls -l "$KSRC/out/arch/arm64/boot/Image.gz" "$KSRC/out/arch/arm64/boot/dts/mediatek/mt6833.dtb"
+
+      - name: VERIFY gates (banner, DTB symbols, ramoops, irq_nfc)
+        run: |
+          banner=$(strings "$KSRC/out/vmlinux" | grep -m1 '^Linux version')
+          echo "$banner"
+          echo "$banner" | grep -q '4.19.325' || { echo "GATE FAIL: banner not 4.19.325"; exit 1; }
+          dtb="$KSRC/out/arch/arm64/boot/dts/mediatek/mt6833.dtb"
+          dtc -I dtb -O dts -o /tmp/mt6833.dts "$dtb"
+          grep -q '__symbols__' /tmp/mt6833.dts || { echo "GATE FAIL: no __symbols__ (LK overlay would fail)"; exit 1; }
+          grep -q 'irq_nfc' /tmp/mt6833.dts || { echo "GATE FAIL: irq_nfc label missing"; exit 1; }
+          grep -q 'ramoops@60000000' /tmp/mt6833.dts || { echo "GATE FAIL: ramoops node missing"; exit 1; }
+          grep -A3 'ramoops@60000000' /tmp/mt6833.dts | grep -q '0x60000000' || { echo "GATE FAIL: ramoops reg wrong"; exit 1; }
+          echo "ALL DTB GATES PASSED"
+
+      - name: Fetch static busybox (aarch64)
+        run: |
+          curl -fL -o /tmp/busybox https://busybox.net/downloads/binaries/1.35.0-aarch64-linux-musl/busybox
+          chmod +x /tmp/busybox
+          file /tmp/busybox
+          file /tmp/busybox | grep -q 'ARM aarch64' || { echo "GATE FAIL: busybox not aarch64"; exit 1; }
+          file /tmp/busybox | grep -q 'statically linked' || { echo "GATE FAIL: busybox not static"; exit 1; }
+          sha256sum /tmp/busybox
+
+      - name: Stage initramfs + pack boot.img
+        run: |
+          stage=/tmp/initramfs
+          rm -rf "$stage"; mkdir -p "$stage/bin" "$stage/usr/lib/camellia" "$stage/etc" "$stage/dev" "$stage/proc" "$stage/sys" "$stage/run" "$stage/tmp"
+          install -Dm755 camellia419/initramfs/init "$stage/init"
+          install -Dm755 /tmp/busybox "$stage/bin/busybox"
+          install -Dm755 camellia419/initramfs/usb-gadget "$stage/usr/lib/camellia/usb-gadget"
+          install -Dm644 camellia419/initramfs/udhcpd-usb.conf "$stage/etc/udhcpd-usb.conf"
+          python3 camellia419/tools/mkbootimg.py \
+            --kernel "$KSRC/out/arch/arm64/boot/Image.gz" \
+            --dtb "$KSRC/out/arch/arm64/boot/dts/mediatek/mt6833.dtb" \
+            --initramfs-dir "$stage" \
+            --cmdline "bootopt=64S3,32N2,64N2 buildvariant=user" \
+            --output /tmp/boot.img
+          sha256sum /tmp/boot.img | tee /tmp/boot.img.sha256
+
+      - name: Upload boot.img to debug release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.release_tag }}" /tmp/boot.img /tmp/boot.img.sha256 \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          echo "uploaded to ${{ inputs.release_tag }}"
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage0-build-log
+          path: /tmp/build.log
+          if-no-files-found: ignore

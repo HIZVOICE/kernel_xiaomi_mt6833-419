@@ -1,0 +1,78 @@
+#!/bin/busybox sh
+# Camellia 4.19 Stage 0 initramfs: rescue shell only (no root mount).
+# Adapted from Thunder OS initramfs/init (vitoramaral10/thunder-os):
+# USB RNDIS gadget at 172.16.42.1, telnet shell, UDP diagnostic beacon
+# carrying pstore (previous boot's panic log) + dmesg tail, so even a
+# hang that later watchdog-reboots leaves evidence on the PC side.
+# Stage 0 pass = this shell answers; display/rootfs are later stages.
+
+/bin/busybox mkdir -p /bin /proc /sys /dev /run /tmp
+/bin/busybox --install -s /bin
+export PATH=/bin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /sys/fs/pstore
+mount -t devpts -o nosuid,noexec,gid=5,mode=0620 devpts /dev/pts
+mount -t tmpfs -o mode=0755,nosuid,nodev run /run
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+
+log() {
+	echo "camellia419-stage0: $*" > /dev/kmsg
+	echo "camellia419-stage0: $*"
+}
+
+rescue_net() {
+	/usr/lib/camellia/usb-gadget up || return 1
+	dev=$(/usr/lib/camellia/usb-gadget ifname)
+	[ -n "$dev" ] || return 1
+	if ! pidof udhcpd >/dev/null; then
+		sed "s/^interface .*/interface $dev/" /etc/udhcpd-usb.conf > /run/udhcpd-usb.conf
+		touch /run/udhcpd-usb.leases
+		udhcpd /run/udhcpd-usb.conf
+	fi
+	pidof telnetd >/dev/null || telnetd -b 172.16.42.1:23 -l /bin/sh
+}
+
+# Diagnostic beacon (Thunder OS pattern): UDP datagrams to the PC at
+# 172.16.42.2:9999, always from port 9999. Carries uptime, pstore
+# (previous boot console/panic) and dmesg tail in 800B chunks.
+beacon() {
+	while :; do
+		{
+			echo "== camellia419 uptime $(cat /proc/uptime)"
+			for f in /sys/fs/pstore/*; do
+				[ -f "$f" ] || continue
+				echo "== $f"
+				tail -c 8000 "$f"
+			done
+			echo "== dmesg"
+			dmesg | tail -n 80
+		} > /run/beacon.txt
+		rm -f /run/beacon.part.*
+		split -b 800 /run/beacon.txt /run/beacon.part.
+		for p in /run/beacon.part.*; do
+			cat "$p"
+			sleep 0.05
+		done | nc -u -w 1 -p 9999 172.16.42.2 9999 2>/dev/null
+		sleep 1
+	done
+}
+
+log "Stage 0 rescue shell: kernel $(uname -r)"
+log "pstore contents:"; ls -la /sys/fs/pstore 2>/dev/null | while read -r l; do log "  $l"; done
+
+beacon &
+echo $! > /run/beacon.pid
+
+rescue_net || log "USB network did not come up; retrying every 5s"
+log "rescue: telnet 172.16.42.1 (no password); beacon on UDP 9999"
+
+# Stay in rescue forever; keep retrying the gadget until telnetd is up.
+# A local shell also runs on the console (tty0) for UART/display use.
+setsid sh -c 'exec sh </dev/console >/dev/console 2>&1' &
+while :; do
+	sleep 5
+	pidof telnetd >/dev/null || rescue_net
+done

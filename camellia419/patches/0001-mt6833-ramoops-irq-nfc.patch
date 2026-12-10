@@ -1,0 +1,44 @@
+--- a/arch/arm64/boot/dts/mediatek/mt6833.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6833.dts
+@@ -549,6 +549,7 @@
+ 		#size-cells = <2>;
+ 		ranges;
+ 
++		/* Camellia 4.19 Stage 0: ramoops panic-log buffer (1MB), FIRST
+		 * reserved-memory child so memblock reserves the fixed region
+		 * before dynamic carveouts allocate. 0x60000000 is the address
+		 * phoenix Stage 8 proved live on camellia (inside DRAM on all
+		 * variants, no fixed-reg overlap in this node). DT-described
+		 * (no cmdline cost; stock cmdline ramoops params not used).
+		 * Layout: console 128K + pmsg 128K + 6 dump records of 128K.
+		 */
+		ramoops@60000000 {
+			compatible = "ramoops";
+			reg = <0 0x60000000 0 0x100000>;
+			no-map;
+			record-size = <0x20000>;
+			console-size = <0x20000>;
+			pmsg-size = <0x20000>;
+			ftrace-size = <0>;
+			ecc-size = <16>;
+		};
+
+ 		ssmr_cma_mem: ssmr-reserved-cma_memory {
+ 			compatible = "shared-dma-pool";
+ 			reusable;
+@@ -4334,6 +4335,7 @@
+ 		status = "disabled";
+ 	};
+ 
++	/* Camellia 4.19 Stage 0: stock camellia dtbo references &irq_nfc
+	 * (4.14 base label). The 4.19 base renamed its NFC eint node to
+	 * mt6382_nfc (different chip/wiring), so carry the 4.14 node
+	 * verbatim; the overlay fragment supplies interrupts/status.
+	 */
+	irq_nfc: irq_nfc {
+		compatible = "mediatek,irq_nfc-eint";
+	};
+
+ 	mt6382_nfc: mt6382_nfc {
+ 		compatible = "mediatek, mt6382_nfc-eint";
+ 		interrupt-parent = <&pio>;
