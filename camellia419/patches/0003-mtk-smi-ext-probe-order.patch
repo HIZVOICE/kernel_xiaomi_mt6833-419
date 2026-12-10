@@ -1,0 +1,139 @@
+--- a/drivers/memory/mtk-smi.c	2026-12-10 14:00:16.067501658 +0000
++++ b/drivers/memory/mtk-smi.c	2026-12-10 14:00:16.079834878 +0000
+@@ -556,6 +556,7 @@
+ #include <linux/of_address.h>
+ static u32 nr_larbs, nr_dev;
+ static struct mtk_smi_dev **smi_dev;
++static bool smi_common_ready;
+ s32 mtk_smi_clk_enable(struct mtk_smi_dev *smi)
+ {
+ 	s32 i, j, ret = 0;
+@@ -598,7 +599,7 @@
+ EXPORT_SYMBOL_GPL(mtk_smi_clk_disable);
+ struct mtk_smi_dev *mtk_smi_dev_get(const u32 id)
+ {
+-	if (id > nr_dev)
++	if (!smi_dev || id >= nr_dev)
+ 		pr_info("Invalid id: %u, nr_dev=%u\n", id, nr_dev);
+ 	else if (!smi_dev[id])
+ 		pr_info("SMI%u no such device or address\n", id);
+@@ -668,14 +669,6 @@
+ 		return PTR_ERR(smi->clks[i]);
+ 	atomic_set(&(smi->clk_cnts), 0);
+ 
+-	if (count_number == smi_dev_number+1) {
+-		ret = smi_register();
+-		if (ret)
+-			pr_info("Failed to register SMI_EXT driver\n");
+-	} else if (count_number > smi_dev_number) {
+-		pr_info("SMI probe too much\n");
+-	}
+-
+ 	return 0;
+ 
+ 
+@@ -686,10 +679,17 @@
+ 	void __iomem *base;
+ 	u32 reset_tmp, reset_num, offset,
+ 		comm_reset_tmp, comm_reset_num, comm_offset, comm_clamp_tmp;
+-	s32 i;
++	s32 i, ret;
+ 
+-
+-	if (id > nr_dev) {
++	/*
++	 * The smi_dev array is allocated by the smi-common probe. A larb
++	 * probed before smi-common succeeds (e.g. smi-common deferred on
++	 * its clocks while fw_devlink releases the larb) must defer
++	 * instead of writing through a NULL array.
++	 */
++	if (!smi_dev)
++		return -EPROBE_DEFER;
++	if (id >= nr_dev) {
+ 		dev_dbg(&pdev->dev,
+ 			"Invalid id:%u, nr_dev=%u\n", id, nr_dev);
+ 		return -EINVAL;
+@@ -705,11 +705,14 @@
+ 	if (IS_ERR(base)) {
+ 		dev_info(&pdev->dev, "SMI%u base:%p read failed\n",
+ 			id, base);
++		smi_dev[id] = NULL;
+ 		return PTR_ERR(base);
+ 	}
+ 	smi_dev[id]->base = base;
+-	if (of_address_to_resource(smi_dev[id]->dev->of_node, 0, res))
++	if (of_address_to_resource(smi_dev[id]->dev->of_node, 0, res)) {
++		smi_dev[id] = NULL;
+ 		return -EINVAL;
++	}
+ 
+ 	dev_info(&pdev->dev,
+ 		"SMI%u base: VA=%p, PA=%pa\n", id, base, &res->start);
+@@ -762,7 +765,21 @@
+ 		}
+ 	}
+ 
+-	return mtk_smi_clks_get(smi_dev[id]);
++	ret = mtk_smi_clks_get(smi_dev[id]);
++	if (ret) {
++		/* devm frees the struct on probe failure; drop the slot */
++		smi_dev[id] = NULL;
++		return ret;
++	}
++
++	/* Register the SMI_EXT driver once every device probed OK. */
++	if (count_number++ == smi_dev_number) {
++		ret = smi_register();
++		if (ret)
++			pr_info("Failed to register SMI_EXT driver\n");
++	}
++
++	return 0;
+ }
+ 
+ static int mtk_smi_larb_probe(struct platform_device *pdev)
+@@ -779,7 +796,8 @@
+ 		dev_info(&pdev->dev, "LARB read failed:%d\n", ret);
+ 		return ret;
+ 	}
+-	count_number = count_number + 1;
++	if (!smi_common_ready)
++		return -EPROBE_DEFER;
+ 
+ 	return mtk_smi_dev_probe(pdev, id);
+ 
+@@ -790,7 +808,7 @@
+ 	u32 id = 0, cnt = 0;
+ 	s32 ret;
+ 
+-	if (count_number == 1)
++	if (!smi_dev_number)
+ 		smi_dev_number = smi_get_dev_num();
+ 
+ 	if (!pdev) {
+@@ -809,15 +827,21 @@
+ 			nr_larbs, cnt, ret);
+ 	if (!smi_dev) {
+ 		nr_dev = cnt ? cnt : (id + 1);
+-		smi_dev = devm_kcalloc(
+-			&pdev->dev, nr_dev, sizeof(*smi_dev), GFP_KERNEL);
++		/*
++		 * Not devm: the array must survive a deferred common
++		 * probe (devm would free it on failure and leave the
++		 * global dangling for the next larb probe).
++		 */
++		smi_dev = kcalloc(nr_dev, sizeof(*smi_dev), GFP_KERNEL);
+ 		dev_info(&pdev->dev, "COMMON%u nr_dev:%u\n", id, nr_dev);
+ 	}
+ 	if (!smi_dev)
+ 		return -ENOMEM;
+ 
+-	count_number = count_number + 1;
+-	return mtk_smi_dev_probe(pdev, id);
++	ret = mtk_smi_dev_probe(pdev, id);
++	if (!ret)
++		smi_common_ready = true;
++	return ret;
+ }
+ 
+ 
