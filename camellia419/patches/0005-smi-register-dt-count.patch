@@ -1,0 +1,83 @@
+--- a/drivers/memory/mtk-smi.c	2026-12-10 17:00:53.570084837 +0200
++++ b/drivers/memory/mtk-smi.c	2026-12-10 17:00:59.806521182 +0200
+@@ -43,8 +43,8 @@
+ #define SMI_BUS_SEL			0x220
+ #define SMI_BUS_LARB_SHIFT(larbid)	((larbid) << 1)
+ /* COUNT PROBE */
+-int count_number = 1;
+-int smi_dev_number = 1;
++int count_number = 0;
++int smi_dev_number = 0;
+ /* All are MMU0 defaultly. Only specialize mmu1 here. */
+ #define F_MMU1_LARB(larbid)		(0x1 << SMI_BUS_LARB_SHIFT(larbid))
+ #if !IS_ENABLED(CONFIG_MTK_SMI_EXT)
+@@ -773,7 +773,7 @@
+ 	}
+ 
+ 	/* Register the SMI_EXT driver once every device probed OK. */
+-	if (count_number++ == smi_dev_number) {
++	if (++count_number == smi_dev_number) {
+ 		ret = smi_register();
+ 		if (ret)
+ 			pr_info("Failed to register SMI_EXT driver\n");
+@@ -808,8 +808,25 @@
+ 	u32 id = 0, cnt = 0;
+ 	s32 ret;
+ 
+-	if (!smi_dev_number)
+-		smi_dev_number = smi_get_dev_num();
++	if (!smi_dev_number) {
++		/*
++		 * Expected registrations = SMI devices present in DT
++		 * (larbs + commons + sub-commons), not SMI_DEV_NUM:
++		 * the ID space has gaps with no device behind them.
++		 */
++		struct device_node *np;
++		const char *compats[] = {
++			"mediatek,smi_larb",
++			"mediatek,smi_common",
++			"mediatek,smi_sub_common",
++		};
++		int i, n = 0;
++
++		for (i = 0; i < ARRAY_SIZE(compats); i++)
++			for_each_compatible_node(np, NULL, compats[i])
++				n++;
++		smi_dev_number = n;
++	}
+ 
+ 	if (!pdev) {
+ 		pr_notice("platform_device missed\n");
+--- a/drivers/misc/mediatek/smi/smi_drv.c	2026-12-10 17:00:53.574084836 +0200
++++ b/drivers/misc/mediatek/smi/smi_drv.c	2026-12-10 17:00:53.598739708 +0200
+@@ -573,6 +573,10 @@
+ 	j = (id == SMI_DEV_NUM ? SMI_LARB_NUM : id);
+ 	name = (id == SMI_DEV_NUM ? "MMSYS" :
+ 		(id < SMI_LARB_NUM ? "LARB" : "COMM"));
++	if (id != SMI_DEV_NUM && !smi_dev[id]) {
++		SMIDBG("SMI%u not probed\n", id);
++		return -ENXIO;
++	}
+ 	base = (id == SMI_DEV_NUM ? smi_mmsys_base : smi_dev[id]->base);
+ 	nr_debugs = (id == SMI_DEV_NUM ? SMI_MMSYS_DEBUG_NUM :
+ 		(id < SMI_LARB_NUM ? SMI_LARB_DEBUG_NUM : SMI_COMM_DEBUG_NUM));
+@@ -1378,6 +1382,10 @@
+ 
+ 	/* mmsys */
+ 	smi_conf_get(SMI_LARB_NUM);
++	if (!smi_dev[SMI_LARB_NUM]) {
++		SMIERR("SMI common not probed\n");
++		return -ENXIO;
++	}
+ 
+ 	of_node = of_parse_phandle(
+ 		smi_dev[SMI_LARB_NUM]->dev->of_node, "mmsys_config", 0);
+@@ -1400,6 +1408,8 @@
+ 	spin_unlock(&(smi_drv.lock));
+ 	for (i = SMI_DEV_NUM - 1; i >= 0; i--) {
+ 		smi_conf_get(i);
++		if (!smi_dev[i])
++			continue;
+ 		if (smi_subsys_on & (1 << i)) {
+ 			smi_bus_prepare_enable(i, DEV_NAME);
+ 			mtk_smi_conf_set(smi_dev[i], smi_drv.scen);
