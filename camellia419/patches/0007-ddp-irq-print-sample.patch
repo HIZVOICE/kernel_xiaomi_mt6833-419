@@ -1,0 +1,93 @@
+--- a/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
++++ b/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
+@@ -603,9 +603,17 @@
+ 		DDPIRQ("[IRQ] %s: frame done!\n", mtk_dump_comp_str(ovl));
+ 		dump_ovl_layer_trace(mtk_crtc, ovl);
+ 	}
++	/* Stage 0 (camellia 4.19): the L19 driver mis-driving the K19
++	 * panel raises these error IRQs at frame rate; printing every
++	 * one floods ramoops and evicts early-boot evidence. Sample the
++	 * prints 1-in-50 (same cadence as the AEE dump below). Display
++	 * behaviour is unchanged.
++	 */
+ 	if (val & (1 << 2)) {
+-		DDPPR_ERR("[IRQ] %s: frame underflow! cnt=%d\n",
+-				mtk_dump_comp_str(ovl), priv->underflow_cnt);
++		if ((priv->underflow_cnt % 50) == 0)
++			DDPPR_ERR("[IRQ] %s: frame underflow! cnt=%d\n",
++					mtk_dump_comp_str(ovl),
++					priv->underflow_cnt);
+ 		if ((priv->underflow_cnt % 50) == 0) {
+ 			if (ovl->mtk_crtc) {
+ 				mtk_drm_crtc_analysis(&(ovl->mtk_crtc->base));
+@@ -618,20 +626,27 @@
+ 	}
+ 	if (val & (1 << 3))
+ 		DDPIRQ("[IRQ] %s: sw reset done!\n", mtk_dump_comp_str(ovl));
+-	if (val & (1 << 4))
+-		DDPPR_ERR("[IRQ] %s: hw reset done!\n", mtk_dump_comp_str(ovl));
+-	if (val & (1 << 5))
+-		DDPPR_ERR("[IRQ] %s: L0 not complete until EOF!\n",
+-			  mtk_dump_comp_str(ovl));
+-	if (val & (1 << 6))
+-		DDPPR_ERR("[IRQ] %s: L1 not complete until EOF!\n",
+-			  mtk_dump_comp_str(ovl));
+-	if (val & (1 << 7))
+-		DDPPR_ERR("[IRQ] %s: L2 not complete until EOF!\n",
+-			  mtk_dump_comp_str(ovl));
+-	if (val & (1 << 8))
+-		DDPPR_ERR("[IRQ] %s: L3 not complete until EOF!\n",
+-			  mtk_dump_comp_str(ovl));
++	if (val & 0x1f0) {
++		static unsigned int err_print_sample;
++
++		if ((err_print_sample++ % 50) == 0) {
++			if (val & (1 << 4))
++				DDPPR_ERR("[IRQ] %s: hw reset done!\n",
++					  mtk_dump_comp_str(ovl));
++			if (val & (1 << 5))
++				DDPPR_ERR("[IRQ] %s: L0 not complete until EOF!\n",
++					  mtk_dump_comp_str(ovl));
++			if (val & (1 << 6))
++				DDPPR_ERR("[IRQ] %s: L1 not complete until EOF!\n",
++					  mtk_dump_comp_str(ovl));
++			if (val & (1 << 7))
++				DDPPR_ERR("[IRQ] %s: L2 not complete until EOF!\n",
++					  mtk_dump_comp_str(ovl));
++			if (val & (1 << 8))
++				DDPPR_ERR("[IRQ] %s: L3 not complete until EOF!\n",
++					  mtk_dump_comp_str(ovl));
++		}
++	}
+ 
+ 	if (mtk_crtc) {
+ 		drv_priv = mtk_crtc->base.dev->dev_private;
+--- a/drivers/gpu/drm/mediatek/mtk_disp_postmask.c
++++ b/drivers/gpu/drm/mediatek/mtk_disp_postmask.c
+@@ -156,14 +156,22 @@
+ 	if (val & (1 << 2))
+ 		DDPIRQ("[IRQ] %s: frame start!\n", mtk_dump_comp_str(postmask));
+ 	if (val & (1 << 4)) {
+-		DDPPR_ERR("[IRQ] %s: abnormal SOF! cnt=%d\n",
+-			  mtk_dump_comp_str(postmask), priv->abnormal_cnt);
++		/* Stage 0 (camellia 4.19): sample IRQ error prints 1-in-50
++		 * so a mis-driven panel cannot flood ramoops; see
++		 * mtk_disp_ovl.c. Display behaviour is unchanged.
++		 */
++		if ((priv->abnormal_cnt % 50) == 0)
++			DDPPR_ERR("[IRQ] %s: abnormal SOF! cnt=%d\n",
++				  mtk_dump_comp_str(postmask),
++				  priv->abnormal_cnt);
+ 		priv->abnormal_cnt++;
+ 	}
+ 
+ 	if (val & (1 << 8)) {
+-		DDPPR_ERR("[IRQ] %s: frame underflow! cnt=%d\n",
+-			  mtk_dump_comp_str(postmask), priv->underflow_cnt);
++		if ((priv->underflow_cnt % 50) == 0)
++			DDPPR_ERR("[IRQ] %s: frame underflow! cnt=%d\n",
++				  mtk_dump_comp_str(postmask),
++				  priv->underflow_cnt);
+ 		priv->underflow_cnt++;
+ 	}
+ 
