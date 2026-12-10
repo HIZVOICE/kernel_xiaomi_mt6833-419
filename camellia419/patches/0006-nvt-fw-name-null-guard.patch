@@ -1,0 +1,18 @@
+--- a/drivers/input/touchscreen/mediatek/NT36672C/nt36xxx_fw_update.c	2026-12-10 17:47:30.686052775 +0200
++++ b/drivers/input/touchscreen/mediatek/NT36672C/nt36xxx_fw_update.c	2026-12-10 17:47:48.064942910 +0200
+@@ -1081,6 +1081,15 @@
+ 
+         NVT_ERR("nvt_update_firmware fw_name=%s\n", firmware_name);
+ 
++	/*
++	 * BOOT_UPDATE_FIRMWARE_NAME stays NULL when the panel LCM
++	 * name matches no branch in nt36xxx.c (e.g. camellia K19
++	 * dsi_panel_K19_36_02_0a_vdo on this L19 driver). Skip the
++	 * boot firmware update instead of strcmp()ing NULL.
++	 */
++	if (!firmware_name)
++		return -EINVAL;
++
+ 	if (!strcmp(firmware_name, "nt36672c_tm_01_ts_mp.bin")){
+ 		ret = nvt_update_firmware_mp("nt36672c_tm_01_ts_mp.bin");
+ 		NVT_ERR("nvt_update_firmware mp (%d)\n", ret);
